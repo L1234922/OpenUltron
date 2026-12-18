@@ -264,3 +264,11 @@ def test_pinned_download_hash_must_match(tmp_path):
 def test_matching_pinned_download_hash_is_accepted(tmp_path):
     result = _run_case(tmp_path, "hash-match")
     assert result["verified"] is True, result
+
+
+def test_installer_uses_unique_download_dirs_and_reverifies_before_execution():
+    installer = _INSTALLER.read_text(encoding="utf-8")
+    assert '("OpenUltronUv-" + [guid]::NewGuid().ToString' in installer
+    assert '("OpenUltronOllama-" + [guid]::NewGuid().ToString' in installer
+    assert installer.count("Assert-PinnedSha256") == 5
+    assert installer.count("immediately before execution") == 2

@@ -126,7 +126,16 @@ _RISKY_CLICK = re.compile(
 )
 _SENSITIVE_FIELD = re.compile(
     r"pass(word|code)|\bpin\b|otp|cvv|cvc|card.?number|credit.?card|"
-    r"social.?security|account.?number|routing.?number|secret|api.?key|private.?key",
+    r"social.?security|account.?number|routing.?number|secret|api.?key|private.?key|"
+    r"^(?:one[- ]?time )?(?:verification |security )?code$",
+    re.I,
+)
+_SENSITIVE_TEXT = re.compile(
+    r"(?:\b\d{4}[\s-]?){3}\d{1,4}\b|"
+    r"\b\d{3}-\d{2}-\d{4}\b",
+)
+_OTP_FIELD = re.compile(
+    r"^(?:one[- ]?time )?(?:verification |security )?code$|^otp$|^\bpin\b",
     re.I,
 )
 _KEYS = {
@@ -328,7 +337,7 @@ def _locate(page: Any, text: str) -> Any:
     return None
 
 
-def _is_sensitive_web_control(loc: Any, field: str) -> bool:
+def _is_sensitive_web_control(loc: Any, field: str, text: str = "") -> bool:
     """Inspect control semantics, not just its visible label."""
     if _SENSITIVE_FIELD.search(field):
         return True
@@ -349,7 +358,13 @@ def _is_sensitive_web_control(loc: Any, field: str) -> bool:
         "cc-exp",
     )):
         return True
-    return bool(_SENSITIVE_FIELD.search(identity))
+    if _SENSITIVE_FIELD.search(identity):
+        return True
+    if _SENSITIVE_TEXT.search(text):
+        return True
+    if _OTP_FIELD.search(field) and re.fullmatch(r"\s*\d{6}\s*", text):
+        return True
+    return False
 
 
 def _is_submit_control(loc: Any) -> bool:
@@ -361,11 +376,14 @@ def _is_submit_control(loc: Any) -> bool:
               const type = (e.getAttribute('type') || '').toLowerCase();
               const role = (e.getAttribute('role') || '').toLowerCase();
               const insideForm = !!e.closest('form');
-              return insideForm && (
-                (tag === 'button' && (!type || type === 'submit')) ||
-                (tag === 'input' && type === 'submit') ||
+              const isControl = (
+                tag === 'button' ||
+                tag === 'input' ||
                 role === 'button'
               );
+              const inlineHandler = (e.getAttribute('onclick') || '').toLowerCase();
+              const maySubmitInline = /(?:form\\s*\\.\\s*submit|submit\\s*\\()/i.test(inlineHandler);
+              return isControl && (insideForm || maySubmitInline);
             }"""
         ))
     except Exception:
@@ -458,7 +476,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     break
             if loc is None:
                 return f"I couldn't find a field called {field} on this page."
-            if _is_sensitive_web_control(loc, field):
+            if _is_sensitive_web_control(loc, field, text):
                 if (loc.get_attribute("type") or "").lower() == "password":
                     return "That's a password field, so I won't type it. Please type it yourself in the Ultron browser."
                 return {

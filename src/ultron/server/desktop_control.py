@@ -151,7 +151,7 @@ _SENSITIVE_TEXT = re.compile(
 
 
 def _is_browser_app(app: str) -> bool:
-    return bool(re.search(r"\b(edge|chrome|chromium|brave|browser)\b", app, re.I))
+    return bool(re.search(r"\b(edge|chrome|chromium|brave|firefox|browser)\b", app, re.I))
 
 
 def _sensitive_desktop_field(field: str, ctrl: Any = None) -> bool:
