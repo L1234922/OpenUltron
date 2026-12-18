@@ -104,6 +104,30 @@ function Update-PathFromRegistry {
     $env:Path = [System.Environment]::ExpandEnvironmentVariables($combined)
 }
 
+function Assert-PinnedSha256 {
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][string] $EnvironmentVariable,
+        [Parameter(Mandatory)][string] $Description
+    )
+    $expected = [Environment]::GetEnvironmentVariable($EnvironmentVariable)
+    if (-not $expected) {
+        Write-Fail "Cannot safely install $Description because no independently sourced pinned SHA-256 was provided. Set the $EnvironmentVariable environment variable to the exact trusted SHA-256, then re-run. Alternatively install $Description manually and re-run."
+    }
+    $expected = $expected.Trim().ToLowerInvariant()
+    if ($expected -notmatch '^[0-9a-f]{64}$') {
+        Write-Fail "Cannot safely install ${Description}: $EnvironmentVariable must be exactly 64 hexadecimal characters."
+    }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-Fail "Cannot safely install ${Description}: the downloaded file is missing."
+    }
+    $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $expected) {
+        Write-Fail "Cannot safely install ${Description}: SHA-256 mismatch (expected $expected, got $actual). The download was not executed."
+    }
+    Write-Ok "$Description SHA-256 verified."
+}
+
 # Bootstrap a tool by winget id. Returns the resolved command source on
 # success, $null on failure. Caller decides whether failure is fatal.
 function Install-WithWinget {
@@ -244,10 +268,16 @@ Write-Info "Checking uv..."
 $uvExe = (Get-Command uv -ErrorAction SilentlyContinue).Source
 if (-not $uvExe) {
     Write-Info "Installing uv via astral.sh/uv (official PowerShell installer)..."
+    $uvScript = Join-Path $env:TEMP 'OpenUltronUvInstall.ps1'
     try {
-        Invoke-RestMethod -Uri 'https://astral.sh/uv/install.ps1' -UseBasicParsing | Invoke-Expression
+        Invoke-WebRequest -Uri 'https://astral.sh/uv/install.ps1' -OutFile $uvScript -UseBasicParsing
+        Assert-PinnedSha256 -Path $uvScript -EnvironmentVariable 'OPENJARVIS_UV_INSTALLER_SHA256' -Description 'the uv installer'
+        & $uvScript
     } catch {
+        Remove-Item $uvScript -ErrorAction SilentlyContinue
         Write-Fail "uv install failed: $($_.Exception.Message)"
+    } finally {
+        Remove-Item $uvScript -ErrorAction SilentlyContinue
     }
     # The astral installer puts uv at %USERPROFILE%\.local\bin\uv.exe and
     # adds that dir to the User PATH. The current process's PATH isn't
@@ -410,6 +440,7 @@ if (-not $ollamaExe) {
             -Uri 'https://ollama.com/download/OllamaSetup.exe' `
             -OutFile $ollamaSetup `
             -UseBasicParsing
+        Assert-PinnedSha256 -Path $ollamaSetup -EnvironmentVariable 'OPENJARVIS_OLLAMA_SHA256' -Description 'the Ollama installer'
     } catch {
         Remove-Item $ollamaSetup -ErrorAction SilentlyContinue  # clean up partial download
         $ProgressPreference = $prevProgress
